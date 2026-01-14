@@ -1,37 +1,51 @@
+// database.js
 require('dotenv').config();
 const mysql = require('mysql2');
 
-// إنشاء اتصال قاعدة البيانات
+// إعدادات خاصة بـ Railway
 const pool = mysql.createPool({
-    host: process.env.DB_HOST || 'localhost',
-    user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || '',
-    database: process.env.DB_NAME || 'clinic_management',
+    host: process.env.DB_HOST,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME,
     port: process.env.DB_PORT || 3306,
     waitForConnections: true,
     connectionLimit: 10,
     queueLimit: 0,
     enableKeepAlive: true,
-    keepAliveInitialDelay: 0
+    keepAliveInitialDelay: 0,
+    // Railway لا يحتاج SSL
+    ssl: process.env.SSL_ENABLED === 'true' ? { rejectUnauthorized: false } : undefined
 });
 
-// اختبار الاتصال
+// اختبار الاتصال بقاعدة البيانات الأونلاين
 pool.getConnection((err, connection) => {
     if (err) {
-        console.error('❌ خطأ في الاتصال بقاعدة البيانات:', err.message);
+        console.error('❌ فشل الاتصال بقاعدة البيانات الأونلاين:', err.message);
         console.log('🔍 تفاصيل الإعدادات:');
-        console.log('Host:', process.env.DB_HOST);
-        console.log('User:', process.env.DB_USER);
-        console.log('Database:', process.env.DB_NAME);
-        console.log('Port:', process.env.DB_PORT);
+        console.log('   Host:', process.env.DB_HOST);
+        console.log('   Port:', process.env.DB_PORT);
+        console.log('   Database:', process.env.DB_NAME);
+        console.log('   User:', process.env.DB_USER);
     } else {
-        console.log('✅ تم الاتصال بنجاح بقاعدة البيانات MySQL');
+        console.log('✅ تم الاتصال بقاعدة البيانات الأونلاين على Railway!');
         console.log(`📊 قاعدة البيانات: ${process.env.DB_NAME}`);
-        connection.release();
+        console.log(`🌐 العنوان: ${process.env.DB_HOST}:${process.env.DB_PORT}`);
+        
+        // اختبار بسيط
+        connection.query('SELECT NOW() as server_time, DATABASE() as db_name', (err, results) => {
+            if (err) {
+                console.error('❌ خطأ في اختبار الاستعلام:', err.message);
+            } else {
+                console.log(`🕒 وقت السيرفر: ${results[0].server_time}`);
+                console.log(`🗃️ اسم قاعدة البيانات: ${results[0].db_name}`);
+            }
+            connection.release();
+        });
     }
 });
 
-// وظيفة للاستعلامات البسيطة
+// وظيفة الاستعلام
 const query = (sql, params) => {
     return new Promise((resolve, reject) => {
         pool.execute(sql, params, (err, results) => {
@@ -46,25 +60,25 @@ const query = (sql, params) => {
     });
 };
 
-// وظيفة لمعرفة عدد السجلات في كل جدول
+// الحصول على إحصائيات الجداول
 const getTableCounts = async () => {
     try {
-        const tables = ['users', 'doctors', 'patients', 'appointments', 'clinics', 'inventory'];
-        const counts = {};
+        const tables = await query(`
+            SELECT table_name 
+            FROM information_schema.tables 
+            WHERE table_schema = ?
+        `, [process.env.DB_NAME]);
+        
+        console.log('📋 الجداول الموجودة في قاعدة البيانات:');
         
         for (const table of tables) {
-            const result = await query(`SELECT COUNT(*) as count FROM ${table}`);
-            counts[table] = result[0].count;
+            const countResult = await query(`SELECT COUNT(*) as count FROM ${table.table_name}`);
+            console.log(`   ${table.table_name}: ${countResult[0].count} صفوف`);
         }
         
-        console.log('📊 عدد السجلات في الجداول:');
-        Object.entries(counts).forEach(([table, count]) => {
-            console.log(`  ${table}: ${count} سجل`);
-        });
-        
-        return counts;
+        return tables;
     } catch (error) {
-        console.error('❌ خطأ في جدد عدد السجلات:', error.message);
+        console.error('❌ خطأ في جلب إحصائيات الجداول:', error.message);
     }
 };
 
